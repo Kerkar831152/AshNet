@@ -83,11 +83,16 @@ def get_network_interfaces():
             continue
 
         config = windows_config.get(name, {})
+        gateways = [
+            gateway
+            for gateway in (config.get("gateway") or [])
+            if isinstance(gateway, str) and gateway.strip()
+        ]
 
         results.append({
             "name": name,
             "ipv4": ipv4_addresses,
-            "gateway": config.get("gateway", []),
+            "gateway": gateways,
             "dns": config.get("dns", []),
             "is_up": stats.isup,
             "speed": stats.speed

@@ -1,5 +1,7 @@
 import re
 import subprocess
+import socket
+import time
 
 from ashnet.core.network_info import get_network_interfaces
 
@@ -42,20 +44,57 @@ def extract_packet_stats(output):
 
 def ping_host(host, count=4):
     """
-    Ping a host and return the command output.
+    Ping a host and safely return the command output.
     """
 
     if not isinstance(count, int) or isinstance(count, bool) or count < 1:
         raise ValueError("Ping count must be a positive integer.")
 
-    result = subprocess.run(
-        ["ping.exe", "-n", str(count), host],
-        capture_output=True,
-        text=True,
-        timeout=(count * 5) + 5
-    )
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("A valid gateway address is required.")
+    
+    try:
+        result = subprocess.run(
+            ["ping.exe", "-n", str(count), host],
+            capture_output=True,
+            text=True,
+            timeout=(count * 5) + 5
+        )
 
-    return result.stdout
+        return {
+            "success": result.returncode == 0,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "return_code": result.returncode,
+            "error": None
+        }
+
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "stdout": "",
+            "stderr": "",
+            "return_code": None,
+            "error": "Ping command timed out."
+        }
+
+    except FileNotFoundError:
+        return {
+            "success": False,
+            "stdout": "",
+            "stderr": "",
+            "return_code": None,
+            "error": "Windows ping command was not found."
+        }
+
+    except OSError as error:
+        return {
+            "success": False,
+            "stdout": "",
+            "stderr": "",
+            "return_code": None,
+            "error": str(error)
+        }
 
 
 def check_gateway_connectivity(count=4):
@@ -72,7 +111,9 @@ def check_gateway_connectivity(count=4):
 
         for gateway in interface["gateway"]:
 
-            output = ping_host(gateway, count)
+            ping_result = ping_host(gateway, count)
+
+            output = ping_result["stdout"]
 
             latency = extract_latency(output)
             packet_stats = extract_packet_stats(output)
@@ -80,9 +121,227 @@ def check_gateway_connectivity(count=4):
             results.append({
                 "interface": interface["name"],
                 "gateway": gateway,
+                "command_success": ping_result["success"],
+                "return_code": ping_result["return_code"],
+                "error": ping_result["error"],
+                "stderr": ping_result["stderr"],
                 "output": output,
                 "latency": latency,
                 "packet_stats": packet_stats
             })
 
     return results
+
+
+
+def check_external_connectivity(host="8.8.8.8", count=4):
+    """
+    Check whether the computer can reach an external IP address.
+    This function only performs a read-only ping test.
+    """
+
+    ping_result = ping_host(host, count)
+
+    output = ping_result["stdout"]
+
+    latency = extract_latency(output)
+    packet_stats = extract_packet_stats(output)
+
+    if ping_result["error"]:
+        network_status = "execution_error"
+    elif packet_stats is None:
+        network_status = "unknown"
+    elif packet_stats["packets_received"] == 0:
+        network_status = "unreachable"
+    elif packet_stats["packets_lost"] > 0:
+        network_status = "partial_packet_loss"
+    else:
+        network_status = "reachable"
+
+    return {
+        "host": host,
+        "network_status": network_status,
+        "command_success": ping_result["success"],
+        "return_code": ping_result["return_code"],
+        "error": ping_result["error"],
+        "stderr": ping_result["stderr"],
+        "output": output,
+        "latency": latency,
+        "packet_stats": packet_stats
+    }
+
+
+
+def check_dns_resolution(domain="google.com"):
+    """
+    Check whether a domain name can be resolved into IP addresses.
+    Uses the computer's configured DNS resolution system.
+    """
+
+    start_time = time.perf_counter()
+
+    try:
+        results = socket.getaddrinfo(domain, None)
+
+        response_time = (time.perf_counter() - start_time) * 1000
+
+        addresses = sorted({
+            result[4][0]
+            for result in results
+        })
+
+        return {
+            "domain": domain,
+            "success": True,
+            "resolved_addresses": addresses,
+            "response_time_ms": round(response_time, 2),
+            "error": None
+        }
+
+    except socket.gaierror as error:
+        response_time = (time.perf_counter() - start_time) * 1000
+
+        return {
+            "domain": domain,
+            "success": False,
+            "resolved_addresses": [],
+            "response_time_ms": round(response_time, 2),
+            "error": str(error)
+        }
+
+    except OSError as error:
+        response_time = (time.perf_counter() - start_time) * 1000
+
+        return {
+            "domain": domain,
+            "success": False,
+            "resolved_addresses": [],
+            "response_time_ms": round(response_time, 2),
+            "error": str(error)
+        }
+
+
+
+def assess_network_health(gateway_results, external_result, dns_result):
+    """
+    Combine gateway, external IP and DNS results
+    to assess overall network health.
+    """
+
+    findings = []
+
+    # 1. Assess gateway connectivity
+
+    gateway_states = []
+
+    for result in gateway_results:
+        stats = result["packet_stats"]
+
+        if result["error"]:
+            gateway_states.append("execution_error")
+
+        elif stats is None:
+            gateway_states.append("unknown")
+
+        elif stats["packets_received"] == 0:
+            gateway_states.append("unreachable")
+
+        elif stats["packets_lost"] > 0:
+            gateway_states.append("partial_packet_loss")
+
+        else:
+            gateway_states.append("reachable")
+
+    if not gateway_states:
+        gateway_status = "unknown"
+        findings.append("No default gateway was available for testing.")
+
+    elif any(state in ("reachable", "partial_packet_loss")
+             for state in gateway_states):
+
+        gateway_status = (
+            "partial_packet_loss"
+            if "partial_packet_loss" in gateway_states
+            else "reachable"
+        )
+
+    elif all(state == "unreachable" for state in gateway_states):
+        gateway_status = "unreachable"
+        findings.append("The default gateway could not be reached.")
+
+    else:
+        gateway_status = "unknown"
+        findings.append("Gateway connectivity could not be determined.")
+
+    # 2. Assess external connectivity
+
+    external_status = external_result["network_status"]
+
+    if external_status == "unreachable":
+        findings.append(
+            "The external IP could not be reached. "
+            "There may be an upstream connectivity or ICMP issue."
+        )
+
+    elif external_status == "partial_packet_loss":
+        findings.append(
+            "The external IP test experienced packet loss."
+        )
+
+    elif external_status == "execution_error":
+        findings.append(
+            "The external connectivity test could not execute."
+        )
+
+    elif external_status == "unknown":
+        findings.append(
+            "External connectivity could not be determined."
+        )
+
+    # 3. Assess DNS resolution
+
+    if not dns_result["success"]:
+        findings.append(
+            "DNS resolution failed. Domain names may not resolve correctly."
+        )
+
+    # 4. Determine overall network status
+
+    if gateway_status == "unreachable":
+        overall_status = "local_connectivity_issue"
+
+    elif gateway_status == "unknown":
+        overall_status = "inconclusive"
+
+    elif external_status == "unreachable":
+        overall_status = "external_connectivity_issue"
+
+    elif external_status in ("execution_error", "unknown"):
+        overall_status = "inconclusive"
+
+    elif gateway_status == "partial_packet_loss":
+        overall_status = "local_packet_loss"
+
+    elif external_status == "partial_packet_loss":
+        overall_status = "external_packet_loss"
+
+    elif not dns_result["success"]:
+        overall_status = "dns_resolution_issue"
+
+    else:
+        overall_status = "healthy"
+
+    if overall_status == "healthy":
+        findings.append(
+            "Gateway, external IP and DNS checks all succeeded."
+        )
+
+    return {
+        "overall_status": overall_status,
+        "gateway_status": gateway_status,
+        "external_status": external_status,
+        "dns_status": (
+            "success" if dns_result["success"] else "failed"
+        ),
+        "findings": findings
+    }
