@@ -345,3 +345,121 @@ def assess_network_health(gateway_results, external_result, dns_result):
         ),
         "findings": findings
     }
+
+
+
+def analyze_packet_loss(gateway_results, external_results):
+    """
+    Compare packet loss at the gateway and external destinations.
+
+    This function only analyses existing diagnostic results.
+    It does not execute network commands.
+    """
+
+    findings = []
+
+    # Combine gateway packet statistics.
+    gateway_sent = 0
+    gateway_lost = 0
+    gateway_tests = 0
+
+    for result in gateway_results:
+        stats = result.get("packet_stats")
+
+        if stats:
+            gateway_sent += stats["packets_sent"]
+            gateway_lost += stats["packets_lost"]
+            gateway_tests += 1
+
+    # Collect external destination statistics.
+    external_data = []
+
+    for result in external_results:
+        stats = result.get("packet_stats")
+
+        if stats:
+            external_data.append({
+                "host": result["host"],
+                "sent": stats["packets_sent"],
+                "lost": stats["packets_lost"]
+            })
+
+    # Calculate gateway packet loss.
+    gateway_loss = (
+        gateway_lost > 0 if gateway_tests > 0 else None
+    )
+
+    # Find external destinations experiencing packet loss.
+    affected_destinations = [
+        item for item in external_data
+        if item["lost"] > 0
+    ]
+
+    # Analyse the combined results.
+    if gateway_loss is None:
+        status = "inconclusive"
+        findings.append(
+            "Gateway packet-loss information was unavailable."
+        )
+
+    elif gateway_loss:
+        status = "possible_local_network_packet_loss"
+        findings.append(
+            "Packet loss was observed when communicating with the gateway."
+        )
+
+    elif not external_data:
+        status = "inconclusive"
+        findings.append(
+            "No valid external packet statistics were available."
+        )
+
+    elif not affected_destinations:
+        status = "no_packet_loss_detected"
+        findings.append(
+            "No packet loss was detected in the tested destinations."
+        )
+
+    elif len(affected_destinations) == 1 and len(external_data) > 1:
+        status = "possible_destination_or_route_specific_loss"
+        findings.append(
+            "Packet loss was observed at only one external destination."
+        )
+
+    else:
+        status = "possible_upstream_packet_loss"
+        findings.append(
+            "Multiple external destinations experienced packet loss "
+            "while the gateway test showed no loss."
+        )
+
+    # Calculate external packet-loss percentages.
+    external_summary = []
+
+    for item in external_data:
+        percentage = (
+            item["lost"] / item["sent"] * 100
+            if item["sent"] > 0 else 0
+        )
+
+        external_summary.append({
+            "host": item["host"],
+            "packets_lost": item["lost"],
+            "packets_sent": item["sent"],
+            "packet_loss_percent": round(percentage, 2)
+        })
+
+    gateway_percentage = (
+        gateway_lost / gateway_sent * 100
+        if gateway_sent > 0 else None
+    )
+
+    return {
+        "status": status,
+        "gateway_packet_loss_percent": (
+            round(gateway_percentage, 2)
+            if gateway_percentage is not None else None
+        ),
+        "external_results": external_summary,
+        "findings": findings
+    }

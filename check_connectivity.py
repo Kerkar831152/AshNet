@@ -1,86 +1,132 @@
+
 from ashnet.core.connectivity import (
     check_gateway_connectivity,
     check_external_connectivity,
     check_dns_resolution,
-    assess_network_health
+    assess_network_health,
+    analyze_packet_loss
 )
+
+from ashnet.core.dns import inspect_dns_cache
+
+
+# ==================================================
+# 1. GATEWAY CONNECTIVITY
+# ==================================================
+
 results = check_gateway_connectivity(count=30)
 
 for result in results:
+    print("\n=============================================")
+    print("GATEWAY CONNECTIVITY")
+    print("=============================================")
 
-    print(f"\nInterface: {result['interface']}")
-    print(f"Gateway: {result['gateway']}")
+    print("Interface:", result["interface"])
+    print("Gateway:", result["gateway"])
 
-    print(f"\nCommand successful: {result['command_success']}")
+    print("\nCommand successful:", result["command_success"])
 
     if result["error"]:
-        print(f"Error: {result['error']}")
+        print("Error:", result["error"])
 
     if result["stderr"]:
-        print(f"Command error output: {result['stderr']}")
-
-    print("\nPacket statistics:")
+        print("Standard error:", result["stderr"])
 
     if result["packet_stats"]:
-        for metric, value in result["packet_stats"].items():
-            print(f"{metric}: {value}")
-    else:
-        print("Packet statistics unavailable.")
+        print("\nPacket statistics:")
 
-    print("\nLatency metrics:")
+        for key, value in result["packet_stats"].items():
+            print(f"{key}: {value}")
 
     if result["latency"]:
-        for metric, value in result["latency"].items():
-            print(f"{metric}: {value} ms")
-    else:
-        print("Latency metrics unavailable.")
+        print("\nLatency metrics:")
 
-    print("\nFull ping output:")
-    print(result["output"])
+        for key, value in result["latency"].items():
+            print(f"{key}: {value} ms")
+
+    if result["output"]:
+        print("\nFull ping output:\n")
+        print(result["output"])
 
 
-# External internet connectivity test
+# ==================================================
+# 2. EXTERNAL INTERNET CONNECTIVITY - GOOGLE
+# ==================================================
 
 internet_result = check_external_connectivity(
     host="8.8.8.8",
     count=30
 )
 
-print("\n" + "=" * 45)
-print("EXTERNAL INTERNET CONNECTIVITY")
-print("=" * 45)
+print("\n=============================================")
+print("EXTERNAL INTERNET CONNECTIVITY - GOOGLE")
+print("=============================================")
 
-print(f"\nTarget IP: {internet_result['host']}")
-print(f"Network status: {internet_result['network_status']}")
-print(f"Command successful: {internet_result['command_success']}")
+print("Target IP:", internet_result["host"])
+print("Network status:", internet_result["network_status"])
+print("Command successful:", internet_result["command_success"])
 
 if internet_result["error"]:
-    print(f"Error: {internet_result['error']}")
+    print("Error:", internet_result["error"])
 
 if internet_result["packet_stats"]:
     print("\nPacket statistics:")
-    for metric, value in internet_result["packet_stats"].items():
-        print(f"{metric}: {value}")
+
+    for key, value in internet_result["packet_stats"].items():
+        print(f"{key}: {value}")
 
 if internet_result["latency"]:
     print("\nLatency metrics:")
-    for metric, value in internet_result["latency"].items():
-        print(f"{metric}: {value} ms")
 
-if internet_result["stderr"]:
-    print(f"\nCommand error: {internet_result['stderr']}")
+    for key, value in internet_result["latency"].items():
+        print(f"{key}: {value} ms")
 
 
-# DNS resolution test
+# ==================================================
+# 3. EXTERNAL INTERNET CONNECTIVITY - CLOUDFLARE
+# ==================================================
+
+cloudflare_result = check_external_connectivity(
+    host="1.1.1.1",
+    count=30
+)
+
+print("\n=============================================")
+print("SECOND EXTERNAL CONNECTIVITY TEST - CLOUDFLARE")
+print("=============================================")
+
+print("Target IP:", cloudflare_result["host"])
+print("Network status:", cloudflare_result["network_status"])
+print("Command successful:", cloudflare_result["command_success"])
+
+if cloudflare_result["error"]:
+    print("Error:", cloudflare_result["error"])
+
+if cloudflare_result["packet_stats"]:
+    print("\nPacket statistics:")
+
+    for key, value in cloudflare_result["packet_stats"].items():
+        print(f"{key}: {value}")
+
+if cloudflare_result["latency"]:
+    print("\nLatency metrics:")
+
+    for key, value in cloudflare_result["latency"].items():
+        print(f"{key}: {value} ms")
+
+
+# ==================================================
+# 4. DNS RESOLUTION
+# ==================================================
 
 dns_result = check_dns_resolution("google.com")
 
-print("\n" + "=" * 45)
+print("\n=============================================")
 print("DNS RESOLUTION")
-print("=" * 45)
+print("=============================================")
 
-print(f"\nDomain: {dns_result['domain']}")
-print(f"DNS resolution successful: {dns_result['success']}")
+print("Domain:", dns_result["domain"])
+print("DNS resolution successful:", dns_result["success"])
 
 if dns_result["success"]:
     print("\nResolved IP addresses:")
@@ -88,16 +134,15 @@ if dns_result["success"]:
     for address in dns_result["resolved_addresses"]:
         print(address)
 
-    print(
-        f"\nResolution time: "
-        f"{dns_result['response_time_ms']} ms"
-    )
+    print("\nResolution time:", dns_result["response_time_ms"], "ms")
+
 else:
-    print(f"\nDNS error: {dns_result['error']}")
+    print("DNS error:", dns_result["error"])
 
 
-
-# Overall network health assessment
+# ==================================================
+# 5. NETWORK HEALTH ASSESSMENT
+# ==================================================
 
 health = assess_network_health(
     gateway_results=results,
@@ -105,16 +150,88 @@ health = assess_network_health(
     dns_result=dns_result
 )
 
-print("\n" + "=" * 45)
+print("\n=============================================")
 print("ASHNET NETWORK HEALTH REPORT")
-print("=" * 45)
+print("=============================================")
 
-print(f"\nOverall status: {health['overall_status']}")
-print(f"Gateway status: {health['gateway_status']}")
-print(f"External status: {health['external_status']}")
-print(f"DNS status: {health['dns_status']}")
+print("Overall status:", health["overall_status"])
+print("Gateway status:", health["gateway_status"])
+print("External status:", health["external_status"])
+print("DNS status:", health["dns_status"])
 
 print("\nFindings:")
 
 for finding in health["findings"]:
-    print(f"- {finding}")
+    print("-", finding)
+
+
+# ==================================================
+# 6. PACKET LOSS ANALYSIS
+# ==================================================
+
+packet_loss_analysis = analyze_packet_loss(
+    gateway_results=results,
+    external_results=[
+        internet_result,
+        cloudflare_result
+    ]
+)
+
+print("\n=============================================")
+print("PACKET LOSS ANALYSIS")
+print("=============================================")
+
+print("Status:", packet_loss_analysis["status"])
+
+gateway_loss = packet_loss_analysis["gateway_packet_loss_percent"]
+
+if gateway_loss is not None:
+    print("Gateway packet loss:", gateway_loss, "%")
+else:
+    print("Gateway packet loss: Unavailable")
+
+print("\nExternal destination results:")
+
+for item in packet_loss_analysis["external_results"]:
+    print(
+        f'{item["host"]}: '
+        f'{item["packet_loss_percent"]}% loss '
+        f'({item["packets_lost"]}/{item["packets_sent"]} packets lost)'
+    )
+
+print("\nFindings:")
+
+for finding in packet_loss_analysis["findings"]:
+    print("-", finding)
+
+
+# ==================================================
+# 7. DNS CACHE INSPECTION
+# ==================================================
+
+cache_result = inspect_dns_cache()
+
+print("\n=============================================")
+print("DNS CACHE INSPECTION")
+print("=============================================")
+
+if cache_result["success"]:
+    print("Inspection successful")
+    print("Cached entries:", cache_result["entry_count"])
+
+    for entry in cache_result["entries"]:
+        print("\n---------------------------------------------")
+        print("Domain:", entry.get("Name"))
+        print("Type:", entry.get("Type"))
+        print("Status:", entry.get("Status"))
+        print("TTL:", entry.get("TimeToLive"))
+        print("Data:", entry.get("Data"))
+
+else:
+    print("DNS cache inspection failed:")
+    print(cache_result["error"])
+
+
+print("\n=============================================")
+print("ASHNET DIAGNOSTICS COMPLETED")
+print("=============================================")
