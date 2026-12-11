@@ -463,3 +463,144 @@ def analyze_packet_loss(gateway_results, external_results):
         "external_results": external_summary,
         "findings": findings
     }
+
+
+
+def extract_ping_times(output):
+    """
+    Extract individual ping response times from Windows ping output.
+
+    A response displayed as <1ms is represented as 0.5ms
+    for calculation purposes.
+    """
+
+    if not isinstance(output, str):
+        return []
+
+    matches = re.findall(
+        r"time([=<])(\d+(?:\.\d+)?)ms",
+        output,
+        re.IGNORECASE
+    )
+
+    response_times = []
+
+    for operator, value in matches:
+        latency = float(value)
+
+        if operator == "<":
+            latency = latency / 2
+
+        response_times.append(latency)
+
+    return response_times
+
+
+def analyze_latency(gateway_results, external_results):
+    """
+    Analyse latency variation and detect unusually high responses.
+
+    Jitter is calculated as the average absolute difference
+    between consecutive ping response times.
+    """
+
+    analysis_results = []
+    findings = []
+
+    all_results = []
+
+    # Add gateway results.
+    for result in gateway_results:
+        all_results.append({
+            "destination": result.get("gateway", "Unknown gateway"),
+            "type": "gateway",
+            "output": result.get("output", "")
+        })
+
+    # Add external destination results.
+    for result in external_results:
+        all_results.append({
+            "destination": result.get("host", "Unknown destination"),
+            "type": "external",
+            "output": result.get("output", "")
+        })
+
+    for result in all_results:
+
+        times = extract_ping_times(result["output"])
+
+        if not times:
+            analysis_results.append({
+                "destination": result["destination"],
+                "type": result["type"],
+                "samples": 0,
+                "average_latency_ms": None,
+                "minimum_latency_ms": None,
+                "maximum_latency_ms": None,
+                "jitter_ms": None,
+                "spikes": [],
+                "error": "No ping response times were available."
+            })
+
+            continue
+
+        average = sum(times) / len(times)
+        minimum = min(times)
+        maximum = max(times)
+
+        # Calculate average absolute difference
+        # between consecutive response times.
+        differences = [
+            abs(times[i] - times[i - 1])
+            for i in range(1, len(times))
+        ]
+
+        jitter = (
+            sum(differences) / len(differences)
+            if differences else 0
+        )
+
+        # Detect responses significantly higher
+        # than the average latency.
+        spike_threshold = max(average * 3, average + 20)
+
+        spikes = [
+            round(value, 2)
+            for value in times
+            if value > spike_threshold
+        ]
+
+        analysis_results.append({
+            "destination": result["destination"],
+            "type": result["type"],
+            "samples": len(times),
+            "average_latency_ms": round(average, 2),
+            "minimum_latency_ms": round(minimum, 2),
+            "maximum_latency_ms": round(maximum, 2),
+            "jitter_ms": round(jitter, 2),
+            "spike_threshold_ms": round(spike_threshold, 2),
+            "spikes": spikes,
+            "error": None
+        })
+
+        if spikes:
+            findings.append(
+                f"Unusually high latency responses detected for "
+                f'{result["destination"]}.'
+            )
+
+        if jitter >= 20:
+            findings.append(
+                f'High latency variation detected for '
+                f'{result["destination"]}.'
+            )
+
+    if not findings:
+        findings.append(
+            "No significant latency spikes or high jitter were detected."
+        )
+
+    return {
+        "results": analysis_results,
+        "findings": findings
+    }

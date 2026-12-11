@@ -1,12 +1,11 @@
-
 from ashnet.core.connectivity import (
     check_gateway_connectivity,
     check_external_connectivity,
     check_dns_resolution,
     assess_network_health,
-    analyze_packet_loss
+    analyze_packet_loss,
+    analyze_latency
 )
-
 from ashnet.core.dns import inspect_dns_cache
 
 
@@ -235,3 +234,44 @@ else:
 print("\n=============================================")
 print("ASHNET DIAGNOSTICS COMPLETED")
 print("=============================================")
+
+
+
+
+# ==================================================
+# 7. LATENCY AND JITTER ANALYSIS
+# ==================================================
+
+latency_analysis = analyze_latency(
+    gateway_results=results,
+    external_results=[
+        internet_result,
+        cloudflare_result
+    ]
+)
+
+print("\n=============================================")
+print("LATENCY AND JITTER ANALYSIS")
+print("=============================================")
+
+for item in latency_analysis["results"]:
+
+    print("\nDestination:", item["destination"])
+    print("Type:", item["type"])
+
+    if item["error"]:
+        print("Error:", item["error"])
+        continue
+
+    print("Samples:", item["samples"])
+    print("Minimum latency:", item["minimum_latency_ms"], "ms")
+    print("Average latency:", item["average_latency_ms"], "ms")
+    print("Maximum latency:", item["maximum_latency_ms"], "ms")
+    print("Jitter:", item["jitter_ms"], "ms")
+    print("Spike threshold:", item["spike_threshold_ms"], "ms")
+    print("Latency spikes:", item["spikes"])
+
+print("\nFindings:")
+
+for finding in latency_analysis["findings"]:
+    print("-", finding)
