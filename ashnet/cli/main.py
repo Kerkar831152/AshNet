@@ -2,6 +2,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
+from ashnet.core.traceroute import trace_route
 
 from ashnet.core.connectivity import (
     check_gateway_connectivity,
@@ -158,3 +159,58 @@ def scan(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command("trace")
+def trace(
+    destination: str = typer.Argument(
+        ...,
+        help="Hostname or IP address to trace."
+    ),
+    max_hops: int = typer.Option(
+        15,
+        "--max-hops",
+        "-h",
+        help="Maximum number of network hops."
+    ),
+    timeout_ms: int = typer.Option(
+        1000,
+        "--timeout",
+        "-t",
+        help="Wait time for each probe in milliseconds."
+    )
+):
+    """
+    Trace the network route to a destination.
+    """
+
+    console.print(
+        Panel.fit(
+            f"[bold cyan]ASHNET TRACEROUTE[/bold cyan]\n"
+            f"Destination: {destination}",
+            border_style="cyan"
+        )
+    )
+
+    try:
+        result = trace_route(
+            destination=destination,
+            max_hops=max_hops,
+            timeout_ms=timeout_ms
+        )
+
+    except ValueError as error:
+        console.print(f"[red]Invalid input: {error}[/red]")
+        raise typer.Exit(code=1)
+
+    if result["error"]:
+        console.print(f"[red]{result['error']}[/red]")
+        raise typer.Exit(code=1)
+
+    if result["output"]:
+        console.print(result["output"], markup=False)
+
+    if not result["success"]:
+        console.print(
+            "[yellow]Traceroute did not complete successfully.[/yellow]"
+        )
