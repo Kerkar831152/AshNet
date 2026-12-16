@@ -1,3 +1,4 @@
+
 from ashnet.core.connectivity import (
     check_gateway_connectivity,
     check_external_connectivity,
@@ -7,6 +8,70 @@ from ashnet.core.connectivity import (
     analyze_latency
 )
 from ashnet.core.dns import inspect_dns_cache
+from ashnet.core.neighbor import inspect_neighbor_table
+
+
+# ==================================================
+# NEIGHBOUR TABLE SUMMARY FUNCTION
+# ==================================================
+
+def display_neighbor_summary(neighbor_result):
+
+    print("\n========== NEIGHBOUR TABLE SUMMARY ==========\n")
+
+    if not neighbor_result["success"]:
+        print("Inspection failed:", neighbor_result["error"])
+        return
+
+    entries = neighbor_result["entries"]
+
+    print("Total entries:", len(entries))
+
+    categories = [
+        "IPv4",
+        "IPv6",
+        "Multicast",
+        "Broadcast",
+        "Unresolved",
+        "Unicast neighbour",
+        "Unknown"
+    ]
+
+    for category in categories:
+
+        if category in ("IPv4", "IPv6"):
+            count = sum(
+                entry.get("AddressFamily") == category
+                for entry in entries
+            )
+        else:
+            count = sum(
+                entry.get("EntryType") == category
+                for entry in entries
+            )
+
+        print(f"{category}: {count}")
+
+    print("\nNeighbour states:")
+
+    states = [
+        "Reachable",
+        "Stale",
+        "Unreachable",
+        "Incomplete",
+        "Probe",
+        "Delay",
+        "Permanent"
+    ]
+
+    for state in states:
+
+        count = sum(
+            entry.get("State") == state
+            for entry in entries
+        )
+
+        print(f"{state}: {count}")
 
 
 # ==================================================
@@ -16,6 +81,7 @@ from ashnet.core.dns import inspect_dns_cache
 results = check_gateway_connectivity(count=30)
 
 for result in results:
+
     print("\n=============================================")
     print("GATEWAY CONNECTIVITY")
     print("=============================================")
@@ -32,12 +98,14 @@ for result in results:
         print("Standard error:", result["stderr"])
 
     if result["packet_stats"]:
+
         print("\nPacket statistics:")
 
         for key, value in result["packet_stats"].items():
             print(f"{key}: {value}")
 
     if result["latency"]:
+
         print("\nLatency metrics:")
 
         for key, value in result["latency"].items():
@@ -69,12 +137,14 @@ if internet_result["error"]:
     print("Error:", internet_result["error"])
 
 if internet_result["packet_stats"]:
+
     print("\nPacket statistics:")
 
     for key, value in internet_result["packet_stats"].items():
         print(f"{key}: {value}")
 
 if internet_result["latency"]:
+
     print("\nLatency metrics:")
 
     for key, value in internet_result["latency"].items():
@@ -102,12 +172,14 @@ if cloudflare_result["error"]:
     print("Error:", cloudflare_result["error"])
 
 if cloudflare_result["packet_stats"]:
+
     print("\nPacket statistics:")
 
     for key, value in cloudflare_result["packet_stats"].items():
         print(f"{key}: {value}")
 
 if cloudflare_result["latency"]:
+
     print("\nLatency metrics:")
 
     for key, value in cloudflare_result["latency"].items():
@@ -128,6 +200,7 @@ print("Domain:", dns_result["domain"])
 print("DNS resolution successful:", dns_result["success"])
 
 if dns_result["success"]:
+
     print("\nResolved IP addresses:")
 
     for address in dns_result["resolved_addresses"]:
@@ -192,6 +265,7 @@ else:
 print("\nExternal destination results:")
 
 for item in packet_loss_analysis["external_results"]:
+
     print(
         f'{item["host"]}: '
         f'{item["packet_loss_percent"]}% loss '
@@ -215,10 +289,12 @@ print("DNS CACHE INSPECTION")
 print("=============================================")
 
 if cache_result["success"]:
+
     print("Inspection successful")
     print("Cached entries:", cache_result["entry_count"])
 
     for entry in cache_result["entries"]:
+
         print("\n---------------------------------------------")
         print("Domain:", entry.get("Name"))
         print("Type:", entry.get("Type"))
@@ -231,15 +307,8 @@ else:
     print(cache_result["error"])
 
 
-print("\n=============================================")
-print("ASHNET DIAGNOSTICS COMPLETED")
-print("=============================================")
-
-
-
-
 # ==================================================
-# 7. LATENCY AND JITTER ANALYSIS
+# 8. LATENCY AND JITTER ANALYSIS
 # ==================================================
 
 latency_analysis = analyze_latency(
@@ -275,3 +344,50 @@ print("\nFindings:")
 
 for finding in latency_analysis["findings"]:
     print("-", finding)
+
+
+# ==================================================
+# 9. NEIGHBOUR TABLE INSPECTION
+# ==================================================
+
+neighbor_result = inspect_neighbor_table()
+
+print("\n=============================================")
+print("NEIGHBOUR TABLE INSPECTION")
+print("=============================================")
+
+if neighbor_result["success"]:
+
+    print("Inspection successful")
+    print("Total entries:", neighbor_result["entry_count"])
+
+    # Display summary
+    display_neighbor_summary(neighbor_result)
+
+    # Display detailed entries
+    print("\n========== DETAILED NEIGHBOUR ENTRIES ==========")
+
+    for entry in neighbor_result["entries"]:
+
+        print("\n---------------------------------------------")
+        print("IP Address:", entry.get("IPAddress"))
+        print("MAC Address:", entry.get("LinkLayerAddress"))
+        print("Address Family:", entry.get("AddressFamily"))
+        print("Entry Type:", entry.get("EntryType"))
+        print("State:", entry.get("State"))
+        print("Interface Name:", entry.get("InterfaceName"))
+        print("Interface Index:", entry.get("InterfaceIndex"))
+        print("Policy Store:", entry.get("PolicyStore"))
+
+else:
+    print("Neighbour table inspection failed:")
+    print(neighbor_result["error"])
+
+
+# ==================================================
+# 10. DIAGNOSTICS COMPLETED
+# ==================================================
+
+print("\n=============================================")
+print("ASHNET DIAGNOSTICS COMPLETED")
+print("=============================================")
