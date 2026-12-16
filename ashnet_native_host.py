@@ -2,6 +2,12 @@
 import sys
 import json
 import struct
+import subprocess
+
+from ashnet.core.connectivity import check_dns_resolution
+from ashnet.core.network_info import get_network_interfaces
+from ashnet.core.tcp_monitor import inspect_tcp_connections
+from ashnet.core.network_stats import inspect_network_statistics
 
 
 def read_message():
@@ -39,7 +45,7 @@ def send_message(message):
 
 
 def process_message(message):
-    """Receive and validate website information from Edge."""
+    """Process website information and collect diagnostics."""
 
     if not isinstance(message, dict):
         return {
@@ -75,16 +81,50 @@ def process_message(message):
             "error": "Invalid tab ID."
         }
 
-    website_info = {
-        "hostname": hostname,
-        "protocol": protocol,
-        "tabId": tab_id
-    }
+    try:
+        dns_result = check_dns_resolution(hostname)
+
+    except (ValueError, OSError) as error:
+        dns_result = {
+            "domain": hostname,
+            "success": False,
+            "resolved_addresses": [],
+            "response_time_ms": None,
+            "error": str(error)
+        }
+
+    try:
+        network_result = {
+            "success": True,
+            "interfaces": get_network_interfaces(),
+            "error": None
+        }
+
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        network_result = {
+            "success": False,
+            "interfaces": [],
+            "error": str(error)
+        }
+
+    tcp_result = inspect_tcp_connections()
+
+    statistics_result = inspect_network_statistics()
 
     return {
         "success": True,
-        "message": "Website information received by AshNet.",
-        "website": website_info
+        "message": "Website information processed by AshNet.",
+        "website": {
+            "hostname": hostname,
+            "protocol": protocol,
+            "tabId": tab_id
+        },
+        "diagnostics": {
+            "dns": dns_result,
+            "network": network_result,
+            "tcp": tcp_result,
+            "network_statistics": statistics_result
+        }
     }
 
 
@@ -102,7 +142,10 @@ def main():
             send_message(response)
 
         except Exception as error:
-            print(f"Native host error: {error}", file=sys.stderr)
+            print(
+                f"Native host error: {error}",
+                file=sys.stderr
+            )
             break
 
 

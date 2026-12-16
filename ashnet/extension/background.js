@@ -2,8 +2,17 @@
 const NATIVE_HOST_NAME = "com.ashnet.native_host";
 
 
+let lastDiagnosedHostname = null;
+
 async function sendWebsiteToPython(websiteInfo) {
     try {
+        if (websiteInfo.hostname === lastDiagnosedHostname) {
+            console.log(
+                "AshNet: Hostname unchanged. Skipping repeated diagnostics."
+            );
+            return;
+        }
+
         const response = await chrome.runtime.sendNativeMessage(
             NATIVE_HOST_NAME,
             {
@@ -14,12 +23,17 @@ async function sendWebsiteToPython(websiteInfo) {
             }
         );
 
+        if (response && response.success) {
+            lastDiagnosedHostname = websiteInfo.hostname;
+        }
+
         console.log("AshNet Python response:", response);
 
     } catch (error) {
         console.error("Could not communicate with AshNet:", error);
     }
 }
+
 
 
 async function detectWebsite(tab, newUrl = null) {
