@@ -1,5 +1,7 @@
 
 import psutil
+import json
+import subprocess
 
 
 def inspect_tcp_connections():
@@ -32,5 +34,60 @@ def inspect_tcp_connections():
             "success": False,
             "total_connections": 0,
             "states": {},
+            "error": str(error)
+        }
+
+
+
+def inspect_tcp_configuration():
+    """
+    Inspect Windows TCP global configuration.
+
+    This function only reads system configuration.
+    """
+
+    powershell_command = """
+    Get-NetTCPSetting -SettingName Internet |
+        Select-Object SettingName,
+                      CongestionProvider,
+                      AutoTuningLevelLocal,
+                      AutoTuningLevelGroupPolicy,
+                      EcnCapability,
+                      Timestamps,
+                      ScalingHeuristics |
+        ConvertTo-Json -Compress
+    """
+
+    try:
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                powershell_command
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10
+        )
+
+        configuration = json.loads(result.stdout)
+
+        return {
+            "success": True,
+            "configuration": configuration,
+            "error": None
+        }
+
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        json.JSONDecodeError
+    ) as error:
+        return {
+            "success": False,
+            "configuration": {},
             "error": str(error)
         }

@@ -99,3 +99,119 @@ def get_network_interfaces():
         })
 
     return results
+
+
+
+def inspect_interface_mtu():
+    """
+    Inspect configured MTU values for network interfaces.
+
+    This function only reads Windows network configuration.
+    """
+
+    powershell_command = """
+    Get-NetIPInterface |
+        Select-Object InterfaceAlias, AddressFamily, NlMtu |
+        ConvertTo-Json -Compress
+    """
+
+    try:
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                powershell_command
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10
+        )
+
+        configurations = json.loads(result.stdout)
+
+        if isinstance(configurations, dict):
+            configurations = [configurations]
+
+        interfaces = []
+
+        for config in configurations:
+            interfaces.append({
+                "name": config.get("InterfaceAlias"),
+                "address_family": config.get("AddressFamily"),
+                "mtu": config.get("NlMtu")
+            })
+
+        return {
+            "success": True,
+            "interfaces": interfaces,
+            "error": None
+        }
+
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        json.JSONDecodeError
+    ) as error:
+        return {
+            "success": False,
+            "interfaces": [],
+            "error": str(error)
+        }
+
+
+
+def calculate_interface_mss(mtu_result):
+    """
+    Calculate theoretical TCP MSS values from interface MTU.
+
+    Assumes standard IP and TCP headers without options.
+    """
+
+    if not isinstance(mtu_result, dict):
+        raise ValueError("Invalid MTU result.")
+
+    if not mtu_result.get("success"):
+        return {
+            "success": False,
+            "interfaces": [],
+            "error": "MTU information is unavailable."
+        }
+
+    results = []
+
+    for interface in mtu_result.get("interfaces", []):
+        mtu = interface.get("mtu")
+        address_family = interface.get("address_family")
+
+        if not isinstance(mtu, int) or mtu <= 0 or mtu > 65535:
+            continue
+
+        if address_family == 2:
+            ip_header = 20
+            protocol = "IPv4"
+
+        elif address_family == 23:
+            ip_header = 40
+            protocol = "IPv6"
+
+        else:
+            continue
+
+        tcp_header = 20
+        mss = mtu - ip_header - tcp_header
+
+        results.append({
+            "name": interface.get("name"),
+            "protocol": protocol,
+            "mtu": mtu,
+            "mss": mss
+        })
+
+    return {
+        "success": True,
+        "interfaces": results,
+        "error": None
+    }

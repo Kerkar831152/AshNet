@@ -4,12 +4,14 @@ import os
 import subprocess
 
 
-def inspect_dns_cache():
+def inspect_dns_cache(hostname=None):
     """
-    Read the Windows DNS client cache.
+    Inspect the Windows DNS cache.
 
-    This function only inspects cached DNS records.
-    It does not modify or clear the cache.
+    If hostname is provided, return only records matching
+    that hostname. Otherwise, return all cached records.
+
+    This function is read-only.
     """
 
     if os.name != "nt":
@@ -20,11 +22,33 @@ def inspect_dns_cache():
             "error": "DNS cache inspection is supported only on Windows."
         }
 
-    powershell_command = """
+    if hostname is not None:
+        if not isinstance(hostname, str) or not hostname.strip():
+            raise ValueError("A valid hostname is required.")
+
+        hostname = hostname.strip().rstrip(".")
+
+        if (
+            "://" in hostname
+            or "/" in hostname
+            or any(character.isspace() for character in hostname)
+        ):
+            raise ValueError("Provide a hostname, not a complete URL.")
+
+    hostname_filter = ""
+
+    if hostname:
+        hostname_filter = (
+            "Where-Object { $_.Entry -eq "
+            + "'" + hostname.replace("'", "''") + "' } |"
+        )
+
+    powershell_command = f"""
     $ErrorActionPreference = 'Stop'
 
-    $entries = @(Get-DnsClientCache | Select-Object `
-        Entry, Name, Type, Status, Section, TimeToLive, Data)
+    $entries = @(Get-DnsClientCache |
+        {hostname_filter}
+        Select-Object Entry, Name, Type, Status, Section, TimeToLive, Data)
 
     ConvertTo-Json -InputObject $entries -Compress -Depth 3
     """
@@ -59,39 +83,28 @@ def inspect_dns_cache():
 
         return {
             "success": True,
+            "hostname": hostname,
             "entry_count": len(entries),
             "entries": entries,
             "error": None
         }
 
     except subprocess.TimeoutExpired:
-        return {
-            "success": False,
-            "entry_count": 0,
-            "entries": [],
-            "error": "DNS cache inspection timed out."
-        }
+        error = "DNS cache inspection timed out."
 
     except json.JSONDecodeError:
-        return {
-            "success": False,
-            "entry_count": 0,
-            "entries": [],
-            "error": "Could not read the DNS cache output."
-        }
+        error = "Could not read the DNS cache output."
 
     except FileNotFoundError:
-        return {
-            "success": False,
-            "entry_count": 0,
-            "entries": [],
-            "error": "PowerShell was not found."
-        }
+        error = "PowerShell was not found."
 
-    except OSError as error:
-        return {
-            "success": False,
-            "entry_count": 0,
-            "entries": [],
-            "error": str(error)
-        }
+    except OSError as exception:
+        error = str(exception)
+
+    return {
+        "success": False,
+        "hostname": hostname,
+        "entry_count": 0,
+        "entries": [],
+        "error": error
+    }
