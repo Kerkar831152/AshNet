@@ -1,17 +1,23 @@
 
 {
-  "manifest_version": 3,
-  "name": "AshNet",
-  "version": "1.0.0",
-  "description": "Background internet monitoring and troubleshooting",
-  "permissions": [
-    "tabs",
-    "storage"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "action": {
-    "default_popup": "popup.html"
-  }
+    "manifest_version": 3,
+    "name": "AshNet",
+    "version": "1.0.0",
+    "description": "Background internet monitoring and troubleshooting",
+    "permissions": [
+        "tabs",
+        "storage",
+        "nativeMessaging",
+        "webNavigation",
+        "webRequest"
+    ],
+    "host_permissions": [
+        "<all_urls>"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "action": {
+        "default_popup": "popup.html"
+    }
 }

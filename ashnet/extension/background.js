@@ -1,4 +1,27 @@
 
+const NATIVE_HOST_NAME = "com.ashnet.native_host";
+
+
+async function sendWebsiteToPython(websiteInfo) {
+    try {
+        const response = await chrome.runtime.sendNativeMessage(
+            NATIVE_HOST_NAME,
+            {
+                type: "website_detected",
+                hostname: websiteInfo.hostname,
+                protocol: websiteInfo.protocol,
+                tabId: websiteInfo.tabId
+            }
+        );
+
+        console.log("AshNet Python response:", response);
+
+    } catch (error) {
+        console.error("Could not communicate with AshNet:", error);
+    }
+}
+
+
 async function detectWebsite(tab, newUrl = null) {
     if (!tab || tab.id === undefined) {
         return;
@@ -32,6 +55,8 @@ async function detectWebsite(tab, newUrl = null) {
 
         console.log("Website information:", websiteInfo);
 
+        await sendWebsiteToPython(websiteInfo);
+
     } catch (error) {
         console.error("Could not detect website:", error);
     }
@@ -54,11 +79,9 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 // Detect navigation within the same tab.
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-
     if (changeInfo.url) {
         detectWebsite(tab, changeInfo.url);
     }
-
 });
 
 

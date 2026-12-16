@@ -1,9 +1,11 @@
+
 import re
 import subprocess
 import socket
 import time
 
 from ashnet.core.network_info import get_network_interfaces
+
 
 def extract_latency(output):
     """
@@ -22,6 +24,7 @@ def extract_latency(output):
         "maximum_latency": int(match.group(2)),
         "average_latency": int(match.group(3))
     }
+
 
 def extract_packet_stats(output):
     """
@@ -42,6 +45,7 @@ def extract_packet_stats(output):
         "packet_loss": int(match.group(4))
     }
 
+
 def ping_host(host, count=4):
     """
     Ping a host and safely return the command output.
@@ -52,7 +56,7 @@ def ping_host(host, count=4):
 
     if not isinstance(host, str) or not host.strip():
         raise ValueError("A valid gateway address is required.")
-    
+
     try:
         result = subprocess.run(
             ["ping.exe", "-n", str(count), host],
@@ -133,7 +137,6 @@ def check_gateway_connectivity(count=4):
     return results
 
 
-
 def check_external_connectivity(host="8.8.8.8", count=4):
     """
     Check whether the computer can reach an external IP address.
@@ -171,17 +174,34 @@ def check_external_connectivity(host="8.8.8.8", count=4):
     }
 
 
+def check_dns_resolution(domain):
+    """
+    Resolve the hostname of the currently accessed website.
 
-def check_dns_resolution(domain="google.com"):
-    """
-    Check whether a domain name can be resolved into IP addresses.
     Uses the computer's configured DNS resolution system.
+    Returns resolved IP addresses and resolution time.
     """
+
+    if not isinstance(domain, str) or not domain.strip():
+        raise ValueError("A valid website hostname is required.")
+
+    domain = domain.strip().rstrip(".")
+
+    if (
+        "://" in domain
+        or "/" in domain
+        or any(character.isspace() for character in domain)
+    ):
+        raise ValueError("Provide a hostname, not a complete URL.")
 
     start_time = time.perf_counter()
 
     try:
-        results = socket.getaddrinfo(domain, None)
+        results = socket.getaddrinfo(
+            domain,
+            None,
+            type=socket.SOCK_STREAM
+        )
 
         response_time = (time.perf_counter() - start_time) * 1000
 
@@ -192,10 +212,10 @@ def check_dns_resolution(domain="google.com"):
 
         return {
             "domain": domain,
-            "success": True,
+            "success": bool(addresses),
             "resolved_addresses": addresses,
             "response_time_ms": round(response_time, 2),
-            "error": None
+            "error": None if addresses else "No IP addresses were returned."
         }
 
     except socket.gaierror as error:
@@ -219,7 +239,6 @@ def check_dns_resolution(domain="google.com"):
             "response_time_ms": round(response_time, 2),
             "error": str(error)
         }
-
 
 
 def assess_network_health(gateway_results, external_result, dns_result):
@@ -347,7 +366,6 @@ def assess_network_health(gateway_results, external_result, dns_result):
     }
 
 
-
 def analyze_packet_loss(gateway_results, external_results):
     """
     Compare packet loss at the gateway and external destinations.
@@ -358,7 +376,6 @@ def analyze_packet_loss(gateway_results, external_results):
 
     findings = []
 
-    # Combine gateway packet statistics.
     gateway_sent = 0
     gateway_lost = 0
     gateway_tests = 0
@@ -371,7 +388,6 @@ def analyze_packet_loss(gateway_results, external_results):
             gateway_lost += stats["packets_lost"]
             gateway_tests += 1
 
-    # Collect external destination statistics.
     external_data = []
 
     for result in external_results:
@@ -384,18 +400,15 @@ def analyze_packet_loss(gateway_results, external_results):
                 "lost": stats["packets_lost"]
             })
 
-    # Calculate gateway packet loss.
     gateway_loss = (
         gateway_lost > 0 if gateway_tests > 0 else None
     )
 
-    # Find external destinations experiencing packet loss.
     affected_destinations = [
         item for item in external_data
         if item["lost"] > 0
     ]
 
-    # Analyse the combined results.
     if gateway_loss is None:
         status = "inconclusive"
         findings.append(
@@ -433,7 +446,6 @@ def analyze_packet_loss(gateway_results, external_results):
             "while the gateway test showed no loss."
         )
 
-    # Calculate external packet-loss percentages.
     external_summary = []
 
     for item in external_data:
@@ -463,7 +475,6 @@ def analyze_packet_loss(gateway_results, external_results):
         "external_results": external_summary,
         "findings": findings
     }
-
 
 
 def extract_ping_times(output):
@@ -509,7 +520,6 @@ def analyze_latency(gateway_results, external_results):
 
     all_results = []
 
-    # Add gateway results.
     for result in gateway_results:
         all_results.append({
             "destination": result.get("gateway", "Unknown gateway"),
@@ -517,7 +527,6 @@ def analyze_latency(gateway_results, external_results):
             "output": result.get("output", "")
         })
 
-    # Add external destination results.
     for result in external_results:
         all_results.append({
             "destination": result.get("host", "Unknown destination"),
@@ -548,8 +557,6 @@ def analyze_latency(gateway_results, external_results):
         minimum = min(times)
         maximum = max(times)
 
-        # Calculate average absolute difference
-        # between consecutive response times.
         differences = [
             abs(times[i] - times[i - 1])
             for i in range(1, len(times))
@@ -560,8 +567,6 @@ def analyze_latency(gateway_results, external_results):
             if differences else 0
         )
 
-        # Detect responses significantly higher
-        # than the average latency.
         spike_threshold = max(average * 3, average + 20)
 
         spikes = [
