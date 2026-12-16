@@ -1,7 +1,12 @@
+
+import time
+
 import typer
-from rich.console import Console
+from rich.console import Console, Group
 from rich.table import Table
 from rich.panel import Panel
+from rich.live import Live
+
 from ashnet.core.traceroute import trace_route
 
 from ashnet.core.connectivity import (
@@ -11,6 +16,20 @@ from ashnet.core.connectivity import (
     assess_network_health,
 )
 
+from ashnet.core.network_info import (
+    get_network_interfaces,
+    inspect_interface_mtu,
+    calculate_interface_mss,
+)
+
+from ashnet.core.tcp_monitor import (
+    inspect_tcp_connections,
+    inspect_tcp_configuration,
+)
+
+from ashnet.core.network_stats import inspect_network_statistics
+
+
 app = typer.Typer(
     name="ashnet",
     help="AshNet - Network diagnostics and monitoring utility."
@@ -18,12 +37,12 @@ app = typer.Typer(
 
 console = Console()
 
+
 @app.callback()
 def main():
-    """
-    AshNet - Network diagnostics and monitoring utility.
-    """
+    """AshNet - Network diagnostics and monitoring utility."""
     pass
+
 
 @app.command("scan")
 def scan(
@@ -34,15 +53,13 @@ def scan(
         help="Number of ping packets to send."
     ),
     domain: str = typer.Option(
-        "google.com",
+        ...,
         "--domain",
         "-d",
         help="Domain to use for DNS resolution testing."
     )
 ):
-    """
-    Run network connectivity diagnostics.
-    """
+    """Run network connectivity diagnostics."""
 
     if count < 1 or count > 30:
         console.print("[red]Count must be between 1 and 30.[/red]")
@@ -157,10 +174,6 @@ def scan(
         console.print(f" - {finding}")
 
 
-if __name__ == "__main__":
-    app()
-
-
 @app.command("trace")
 def trace(
     destination: str = typer.Argument(
@@ -180,9 +193,7 @@ def trace(
         help="Wait time for each probe in milliseconds."
     )
 ):
-    """
-    Trace the network route to a destination.
-    """
+    """Trace the network route to a destination."""
 
     console.print(
         Panel.fit(
@@ -214,3 +225,251 @@ def trace(
         console.print(
             "[yellow]Traceroute did not complete successfully.[/yellow]"
         )
+
+
+def format_transfer_rate(current, previous, elapsed):
+    """Calculate transfer rate from consecutive network counter samples."""
+
+    if previous is None or elapsed is None or elapsed <= 0:
+        return "N/A"
+
+    difference = current - previous
+
+    if difference < 0:
+        return "N/A"
+
+    rate = difference / elapsed
+
+    if rate >= 1024 * 1024:
+        return f"{rate / (1024 * 1024):.2f} MB/s"
+
+    if rate >= 1024:
+        return f"{rate / 1024:.2f} KB/s"
+
+    return f"{rate:.0f} B/s"
+
+
+def build_monitor_display(previous_stats=None, elapsed=None):
+    """Collect and build one passive network-monitor snapshot."""
+
+    sections = []
+
+    sections.append(
+        Panel.fit(
+            "[bold cyan]ASHNET NETWORK MONITOR[/bold cyan]\n"
+            "Passive network monitoring",
+            border_style="cyan"
+        )
+    )
+
+    # 1. Network interfaces
+    interfaces = get_network_interfaces()
+
+    interface_table = Table(title="1. Network Interfaces")
+    interface_table.add_column("Interface")
+    interface_table.add_column("IPv4 Addresses")
+    interface_table.add_column("Gateway")
+    interface_table.add_column("DNS")
+    interface_table.add_column("Speed")
+
+    for interface in interfaces:
+        interface_table.add_row(
+            interface.get("name", "Unknown"),
+            ", ".join(interface.get("ipv4", [])) or "N/A",
+            ", ".join(interface.get("gateway", [])) or "N/A",
+            ", ".join(interface.get("dns", [])) or "N/A",
+            f"{interface.get('speed', 0)} Mbps"
+        )
+
+    if not interfaces:
+        interface_table.add_row("N/A", "N/A", "N/A", "N/A", "N/A")
+
+    sections.append(interface_table)
+
+    # 2. MTU and MSS
+    mtu_result = inspect_interface_mtu()
+    mss_result = calculate_interface_mss(mtu_result)
+
+    mtu_table = Table(title="2. MTU and MSS Analysis")
+    mtu_table.add_column("Interface")
+    mtu_table.add_column("Protocol")
+    mtu_table.add_column("MTU")
+    mtu_table.add_column("Theoretical MSS")
+
+    for interface in mss_result.get("interfaces", []):
+        mtu_table.add_row(
+            str(interface.get("name", "Unknown")),
+            str(interface.get("protocol", "Unknown")),
+            str(interface.get("mtu", "N/A")),
+            str(interface.get("mss", "N/A"))
+        )
+
+    if not mss_result.get("success"):
+        mtu_table.add_row("Unavailable", "-", "-", "-")
+
+    sections.append(mtu_table)
+
+    # 3. Existing TCP connections
+    tcp_result = inspect_tcp_connections()
+
+    tcp_table = Table(title="3. Existing TCP Connections")
+    tcp_table.add_column("TCP State")
+    tcp_table.add_column("Connection Count", justify="right")
+
+    if tcp_result.get("success"):
+        for state, total in tcp_result.get("states", {}).items():
+            tcp_table.add_row(state, str(total))
+
+        tcp_table.add_row(
+            "[bold]TOTAL[/bold]",
+            str(tcp_result.get("total_connections", 0))
+        )
+    else:
+        tcp_table.add_row("Unavailable", "N/A")
+
+    sections.append(tcp_table)
+
+    # 4. TCP configuration
+    config_result = inspect_tcp_configuration()
+
+    config_table = Table(title="4. Windows TCP Configuration")
+    config_table.add_column("Setting")
+    config_table.add_column("Value")
+
+    if config_result.get("success"):
+        for setting, value in config_result.get("configuration", {}).items():
+            config_table.add_row(str(setting), str(value))
+    else:
+        config_table.add_row("Unavailable", str(config_result.get("error")))
+
+    sections.append(config_table)
+
+    # 5. Network traffic statistics
+    stats_result = inspect_network_statistics()
+
+    stats_table = Table(title="5. Network Traffic Statistics")
+    stats_table.add_column("Interface")
+    stats_table.add_column("Sent (MB)")
+    stats_table.add_column("Received (MB)")
+    stats_table.add_column("Upload")
+    stats_table.add_column("Download")
+    stats_table.add_column("Errors")
+    stats_table.add_column("Dropped")
+
+    current_stats = None
+
+    if stats_result.get("success"):
+        current_stats = stats_result.get("interfaces", {})
+        old_stats = previous_stats or {}
+
+        for name, stats in current_stats.items():
+            sent = stats.get("bytes_sent", 0)
+            received = stats.get("bytes_received", 0)
+
+            old_interface = old_stats.get(name)
+
+            previous_sent = (
+                old_interface.get("bytes_sent")
+                if old_interface is not None else None
+            )
+
+            previous_received = (
+                old_interface.get("bytes_received")
+                if old_interface is not None else None
+            )
+
+            upload = format_transfer_rate(
+                sent, previous_sent, elapsed
+            )
+
+            download = format_transfer_rate(
+                received, previous_received, elapsed
+            )
+
+            errors = (
+                stats.get("errors_in", 0)
+                + stats.get("errors_out", 0)
+            )
+
+            dropped = (
+                stats.get("dropped_in", 0)
+                + stats.get("dropped_out", 0)
+            )
+
+            stats_table.add_row(
+                name,
+                f"{sent / (1024 * 1024):.2f}",
+                f"{received / (1024 * 1024):.2f}",
+                upload,
+                download,
+                str(errors),
+                str(dropped)
+            )
+    else:
+        stats_table.add_row(
+            "Unavailable", "-", "-", "-", "-", "-", "-"
+        )
+
+    sections.append(stats_table)
+
+    return Group(*sections), current_stats
+
+
+@app.command("monitor")
+def monitor(
+    watch: bool = typer.Option(
+        False,
+        "--watch",
+        help="Continuously refresh network information."
+    )
+):
+    """Inspect current network configuration and passive diagnostics."""
+
+    if not watch:
+        display, _ = build_monitor_display()
+        console.print(display)
+
+        console.print(
+            "\n[bold green]Passive network inspection completed.[/bold green]"
+        )
+        return
+
+    previous_stats = None
+    previous_sample_time = None
+
+    try:
+        with Live(
+            console=console,
+            refresh_per_second=4
+        ) as live:
+
+            while True:
+                current_time = time.monotonic()
+
+                elapsed = (
+                    current_time - previous_sample_time
+                    if previous_sample_time is not None
+                    else None
+                )
+
+                display, current_stats = build_monitor_display(
+                    previous_stats=previous_stats,
+                    elapsed=elapsed
+                )
+
+                live.update(display, refresh=True)
+
+                previous_stats = current_stats
+
+                previous_sample_time = time.monotonic()
+
+                time.sleep(2)
+
+    except KeyboardInterrupt:
+        console.print(
+            "\n[bold yellow]AshNet monitoring stopped.[/bold yellow]"
+        )
+
+
+if __name__ == "__main__":
+    app()

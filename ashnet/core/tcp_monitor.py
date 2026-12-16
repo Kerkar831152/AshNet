@@ -38,24 +38,35 @@ def inspect_tcp_connections():
         }
 
 
-
 def inspect_tcp_configuration():
     """
-    Inspect Windows TCP global configuration.
+    Inspect readable Windows TCP configuration.
 
-    This function only reads system configuration.
+    Uses PowerShell formatting to retrieve human-readable
+    configuration values without modifying system settings.
     """
 
     powershell_command = """
     Get-NetTCPSetting -SettingName Internet |
-        Select-Object SettingName,
-                      CongestionProvider,
-                      AutoTuningLevelLocal,
-                      AutoTuningLevelGroupPolicy,
-                      EcnCapability,
-                      Timestamps,
-                      ScalingHeuristics |
-        ConvertTo-Json -Compress
+        Format-List SettingName,
+                    CongestionProvider,
+                    AutoTuningLevelLocal,
+                    AutoTuningLevelGroupPolicy,
+                    AutoTuningLevelEffective,
+                    EcnCapability,
+                    Timestamps,
+                    ScalingHeuristics,
+                    CwndRestart,
+                    MemoryPressureProtection,
+                    InitialCongestionWindow,
+                    InitialRto,
+                    MinRto,
+                    MaxSynRetransmissions,
+                    DelayedAckFrequency,
+                    DelayedAckTimeout,
+                    DynamicPortRangeStartPort,
+                    DynamicPortRangeNumberOfPorts |
+        Out-String -Width 4096
     """
 
     try:
@@ -73,7 +84,15 @@ def inspect_tcp_configuration():
             timeout=10
         )
 
-        configuration = json.loads(result.stdout)
+        configuration = {}
+
+        for line in result.stdout.splitlines():
+            if ":" in line:
+                setting, value = line.split(":", 1)
+                configuration[setting.strip()] = value.strip()
+
+        if not configuration:
+            raise ValueError("No TCP configuration was returned.")
 
         return {
             "success": True,
@@ -84,7 +103,7 @@ def inspect_tcp_configuration():
     except (
         subprocess.SubprocessError,
         OSError,
-        json.JSONDecodeError
+        ValueError
     ) as error:
         return {
             "success": False,
