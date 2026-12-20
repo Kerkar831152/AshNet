@@ -24,6 +24,8 @@ from ashnet.core.network_info import (
     calculate_interface_mss,
 )
 
+from ashnet.core.interface_monitor import detect_interface_changes
+
 from ashnet.core.tcp_monitor import (
     inspect_tcp_connections,
     inspect_tcp_configuration,
@@ -32,6 +34,15 @@ from ashnet.core.tcp_monitor import (
 from ashnet.core.network_stats import inspect_network_statistics
 
 from ashnet.core.diagnostics import generate_diagnostic_findings
+
+from ashnet.core.troubleshooting import generate_troubleshooting_plan
+
+from ashnet.core.repairs import (
+    flush_dns_cache,
+    renew_dhcp_lease,
+    restart_network_adapter,
+    restore_automatic_dns,
+)
 
 
 app = typer.Typer(
@@ -77,8 +88,6 @@ def scan(
         )
     )
 
-    # 1. Gateway connectivity
-
     console.print("\n[bold]1. Gateway Connectivity[/bold]")
 
     gateway_results = check_gateway_connectivity(count=count)
@@ -105,8 +114,6 @@ def scan(
     else:
         console.print("[yellow]No default gateway was available.[/yellow]")
 
-    # 2. External connectivity
-
     console.print("\n[bold]2. Internet Connectivity[/bold]")
 
     external_result = check_external_connectivity(
@@ -132,8 +139,6 @@ def scan(
 
     console.print(external_table)
 
-    # 3. DNS resolution
-
     console.print("\n[bold]3. DNS Resolution[/bold]")
 
     try:
@@ -156,8 +161,6 @@ def scan(
     )
 
     console.print(dns_table)
-
-    # 4. Overall network health
 
     health = assess_network_health(
         gateway_results=gateway_results,
@@ -184,8 +187,6 @@ def scan(
 
     for finding in health["findings"]:
         console.print(f" - {finding}")
-
-    # 5. Latency analysis
 
     latency_result = analyze_latency(
         gateway_results,
@@ -220,8 +221,6 @@ def scan(
 
     console.print(latency_table)
 
-    # 6. Packet loss analysis
-
     packet_loss_result = analyze_packet_loss(
         gateway_results,
         [external_result]
@@ -237,8 +236,6 @@ def scan(
             title="Packet Loss Assessment"
         )
     )
-
-    # 7. Advanced diagnostic recommendations
 
     advanced_findings = generate_diagnostic_findings(
         gateway_results=gateway_results,
@@ -283,7 +280,7 @@ def trace(
         1000,
         "--timeout",
         "-t",
-        help="Wait time for each probe in milliseconds."
+        help="Wait time for each network hop in milliseconds."
     )
 ):
     """Trace the network route to a destination."""
@@ -332,15 +329,11 @@ def diagnose():
         )
     )
 
-    # Collect passive network information.
-
     interfaces = get_network_interfaces()
     tcp_result = inspect_tcp_connections()
     network_stats = inspect_network_statistics()
     mtu_result = inspect_interface_mtu()
     mss_result = calculate_interface_mss(mtu_result)
-
-    # Generate diagnostic findings.
 
     findings = generate_diagnostic_findings(
         interfaces=interfaces,
@@ -360,7 +353,6 @@ def diagnose():
                 border_style="green"
             )
         )
-
         return
 
     findings_table = Table(title="Diagnostic Findings")
@@ -422,7 +414,11 @@ def format_transfer_rate(current, previous, elapsed):
     return f"{rate:.0f} B/s"
 
 
-def build_monitor_display(previous_stats=None, elapsed=None):
+def build_monitor_display(
+    previous_stats=None,
+    elapsed=None,
+    previous_interfaces=None
+):
     """Collect and build one passive network-monitor snapshot."""
 
     sections = []
@@ -434,8 +430,6 @@ def build_monitor_display(previous_stats=None, elapsed=None):
             border_style="cyan"
         )
     )
-
-    # 1. Network interfaces
 
     interfaces = get_network_interfaces()
 
@@ -463,7 +457,40 @@ def build_monitor_display(previous_stats=None, elapsed=None):
 
     sections.append(interface_table)
 
-    # 2. MTU and MSS
+    interface_changes = detect_interface_changes(
+        previous_interfaces,
+        interfaces
+    )
+
+    changes_table = Table(title="Network Interface Events")
+
+    changes_table.add_column("Event")
+    changes_table.add_column("Interface")
+    changes_table.add_column("Details")
+
+    for change in interface_changes:
+        event_type = change["type"]
+
+        if event_type == "connected":
+            style = "green"
+            label = "CONNECTED"
+
+        elif event_type == "disconnected":
+            style = "red"
+            label = "DISCONNECTED"
+
+        else:
+            style = "yellow"
+            label = "CHANGED"
+
+        changes_table.add_row(
+            f"[{style}]{label}[/{style}]",
+            change["interface"],
+            change["message"]
+        )
+
+    if interface_changes:
+        sections.append(changes_table)
 
     mtu_result = inspect_interface_mtu()
     mss_result = calculate_interface_mss(mtu_result)
@@ -488,8 +515,6 @@ def build_monitor_display(previous_stats=None, elapsed=None):
 
     sections.append(mtu_table)
 
-    # 3. Existing TCP connections
-
     tcp_result = inspect_tcp_connections()
 
     tcp_table = Table(title="3. Existing TCP Connections")
@@ -510,8 +535,6 @@ def build_monitor_display(previous_stats=None, elapsed=None):
 
     sections.append(tcp_table)
 
-    # 4. TCP configuration
-
     config_result = inspect_tcp_configuration()
 
     config_table = Table(title="4. Windows TCP Configuration")
@@ -531,8 +554,6 @@ def build_monitor_display(previous_stats=None, elapsed=None):
         )
 
     sections.append(config_table)
-
-    # 5. Network traffic statistics
 
     stats_result = inspect_network_statistics()
 
@@ -607,7 +628,7 @@ def build_monitor_display(previous_stats=None, elapsed=None):
 
     sections.append(stats_table)
 
-    return Group(*sections), current_stats
+    return Group(*sections), current_stats, interfaces
 
 
 @app.command("monitor")
@@ -621,7 +642,7 @@ def monitor(
     """Inspect current network configuration and passive diagnostics."""
 
     if not watch:
-        display, _ = build_monitor_display()
+        display, _, _ = build_monitor_display()
 
         console.print(display)
 
@@ -632,6 +653,7 @@ def monitor(
         return
 
     previous_stats = None
+    previous_interfaces = None
     previous_sample_time = None
 
     try:
@@ -649,14 +671,20 @@ def monitor(
                     else None
                 )
 
-                display, current_stats = build_monitor_display(
+                (
+                    display,
+                    current_stats,
+                    current_interfaces
+                ) = build_monitor_display(
                     previous_stats=previous_stats,
-                    elapsed=elapsed
+                    elapsed=elapsed,
+                    previous_interfaces=previous_interfaces
                 )
 
                 live.update(display, refresh=True)
 
                 previous_stats = current_stats
+                previous_interfaces = current_interfaces
                 previous_sample_time = time.monotonic()
 
                 time.sleep(2)
@@ -665,6 +693,317 @@ def monitor(
         console.print(
             "\n[bold yellow]AshNet monitoring stopped.[/bold yellow]"
         )
+
+
+@app.command("troubleshoot")
+def troubleshoot():
+    """Analyse network problems and recommend troubleshooting actions."""
+
+    console.print(
+        Panel.fit(
+            "[bold cyan]ASHNET TROUBLESHOOTING[/bold cyan]\n"
+            "Analysing current network configuration and statistics...",
+            border_style="cyan"
+        )
+    )
+
+    interfaces = get_network_interfaces()
+    tcp_result = inspect_tcp_connections()
+    network_stats = inspect_network_statistics()
+    mtu_result = inspect_interface_mtu()
+    mss_result = calculate_interface_mss(mtu_result)
+
+    findings = generate_diagnostic_findings(
+        interfaces=interfaces,
+        tcp_result=tcp_result,
+        network_stats=network_stats,
+        mtu_result=mtu_result,
+        mss_result=mss_result
+    )
+
+    if not findings:
+        console.print(
+            Panel(
+                "[green]No potential problems detected.[/green]",
+                title="Troubleshooting Result",
+                border_style="green"
+            )
+        )
+        return
+
+    console.print("\n[bold]1. Detected Problems[/bold]")
+
+    for finding in findings:
+        severity = finding.get("severity", "info").upper()
+
+        console.print(
+            f"\n[yellow]{severity}[/yellow] "
+            f"{finding.get('message', 'Unknown issue')}"
+        )
+
+        console.print(
+            f"  [cyan]Recommendation:[/cyan] "
+            f"{finding.get('recommendation', 'Investigate manually.')}"
+        )
+
+    plan = generate_troubleshooting_plan(findings)
+
+    repair_actions = [
+        item for item in plan
+        if item.get("action") != "manual_investigation"
+    ]
+
+    console.print("\n[bold]2. Suggested Repair Actions[/bold]")
+
+    if not repair_actions:
+        console.print(
+            "[yellow]No automatic repair action could be matched "
+            "to these findings. Follow the recommendations above.[/yellow]"
+        )
+        return
+
+    action_names = {
+        "flush_dns_cache": "Flush DNS cache",
+        "renew_dhcp_lease": "Renew DHCP lease",
+        "restart_network_adapter": "Restart network adapter",
+        "restore_automatic_dns": "Restore automatic DNS"
+    }
+
+    for item in repair_actions:
+        action = item["action"]
+
+        console.print(
+            f"\n[bold cyan]{action_names.get(action, action)}[/bold cyan]"
+        )
+        console.print(f"  Reason: {item['reason']}")
+
+        if item.get("interface"):
+            console.print(f"  Interface: {item['interface']}")
+
+        if item.get("warning"):
+            console.print(f"  [yellow]Warning: {item['warning']}[/yellow]")
+
+    console.print(
+        "\n[dim]To execute a repair, use 'ashnet repair' "
+        "with the appropriate action. No changes were made.[/dim]"
+    )
+
+
+@app.command("repair")
+def repair(
+    action: str = typer.Argument(
+        ...,
+        help=(
+            "Repair action: flush-dns, renew-dhcp, "
+            "restart-adapter, restore-dns."
+        )
+    ),
+    interface: str = typer.Option(
+        None,
+        "--interface",
+        "-i",
+        help="Network adapter name, such as Wi-Fi."
+    )
+):
+    """Execute a selected network repair after user confirmation."""
+
+    import ctypes
+    import os
+    import subprocess
+    import sys
+
+    actions = {
+        "flush-dns": flush_dns_cache,
+        "renew-dhcp": renew_dhcp_lease,
+        "restart-adapter": restart_network_adapter,
+        "restore-dns": restore_automatic_dns
+    }
+
+    if action not in actions:
+        console.print(
+            "[red]Unknown repair action.[/red]\n"
+            "Available actions: flush-dns, renew-dhcp, "
+            "restart-adapter, restore-dns."
+        )
+        raise typer.Exit(code=1)
+
+    interface_actions = {
+        "renew-dhcp",
+        "restart-adapter",
+        "restore-dns"
+    }
+
+    if action in interface_actions and not interface:
+        console.print(
+            "[red]This repair requires an interface name.[/red]\n"
+            "Example: ashnet repair restart-adapter --interface Wi-Fi"
+        )
+        raise typer.Exit(code=1)
+
+    # Check Administrator privileges.
+    try:
+        is_admin = ctypes.windll.shell32.IsUserAnAdmin() != 0
+    except Exception:
+        is_admin = False
+
+    if not is_admin:
+        console.print(
+            "\n[yellow]Administrator privileges are required "
+            "for network repairs.[/yellow]"
+        )
+
+        if not typer.confirm(
+            "Relaunch AshNet as Administrator?",
+            default=False
+        ):
+            console.print(
+                "[yellow]Repair cancelled. No changes made.[/yellow]"
+            )
+            raise typer.Exit()
+
+        # Rebuild the original repair command.
+        command_args = [
+            "-m",
+            "ashnet.cli.main",
+            "repair",
+            action
+        ]
+
+        if interface:
+            command_args.extend(["--interface", interface])
+
+        parameters = subprocess.list2cmdline(command_args)
+
+        console.print(
+            "\n[cyan]Requesting Administrator access...[/cyan]"
+        )
+
+        try:
+            result = ctypes.windll.shell32.ShellExecuteW(
+                None,
+                "runas",
+                sys.executable,
+                parameters,
+                os.getcwd(),
+                1
+            )
+
+            if result <= 32:
+                console.print(
+                    "[red]Could not relaunch AshNet as Administrator. "
+                    "The operation was cancelled or Windows denied access.[/red]"
+                )
+                raise typer.Exit(code=1)
+
+        except typer.Exit:
+            raise
+        except Exception as error:
+            console.print(
+                f"[red]Administrator relaunch failed: {error}[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        # The elevated process will continue the repair.
+        raise typer.Exit()
+
+    console.print(
+        Panel.fit(
+            f"[bold cyan]ASHNET NETWORK REPAIR[/bold cyan]\n"
+            f"Action: {action}\n"
+            f"Interface: {interface or 'Not required'}",
+            border_style="cyan"
+        )
+    )
+
+    warnings = {
+        "flush-dns": (
+            "This clears the Windows DNS cache. "
+            "It does not disconnect your network."
+        ),
+        "renew-dhcp": (
+            "This requests renewed network configuration from the router. "
+            "Connectivity may be interrupted briefly."
+        ),
+        "restart-adapter": (
+            "This temporarily disables and re-enables the selected "
+            "network adapter. Your connection will disconnect temporarily."
+        ),
+        "restore-dns": (
+            "This removes manually configured DNS addresses and restores "
+            "automatically provided DNS settings. Manual DNS settings "
+            "will be lost."
+        )
+    }
+
+    console.print(
+        f"\n[yellow]Warning:[/yellow] {warnings[action]}"
+    )
+
+    if action == "restore-dns":
+        interfaces = get_network_interfaces()
+
+        selected = next(
+            (
+                item for item in interfaces
+                if item.get("name", "").casefold() == interface.casefold()
+            ),
+            None
+        )
+
+        if selected is None:
+            console.print(
+                "[red]Could not find this interface in the current "
+                "network configuration. DNS settings were not changed.[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        current_dns = selected.get("dns", [])
+
+        console.print(
+            "\n[bold]Current DNS configuration:[/bold] "
+            + (
+                ", ".join(current_dns)
+                if current_dns
+                else "No DNS addresses reported."
+            )
+        )
+
+    if not typer.confirm(
+        "\nDo you want to continue with this repair?",
+        default=False
+    ):
+        console.print(
+            "[yellow]Repair cancelled. No changes made.[/yellow]"
+        )
+        raise typer.Exit()
+
+    console.print("\n[cyan]Executing repair...[/cyan]")
+
+    if action in interface_actions:
+        result = actions[action](interface)
+    else:
+        result = actions[action]()
+
+    if result.get("success"):
+        console.print(
+            Panel(
+                "[bold green]Repair command completed successfully.[/bold green]\n"
+                + (result.get("output") or "No additional output."),
+                title="Repair Result",
+                border_style="green"
+            )
+        )
+    else:
+        console.print(
+            Panel(
+                "[bold red]Repair failed.[/bold red]\n"
+                + (result.get("error") or "Unknown error."),
+                title="Repair Result",
+                border_style="red"
+            )
+        )
+        raise typer.Exit(code=1)
+
 
 
 if __name__ == "__main__":
