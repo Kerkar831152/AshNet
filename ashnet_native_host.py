@@ -2,17 +2,19 @@
 import sys
 import json
 import struct
-import subprocess
 
-from ashnet.core.connectivity import check_dns_resolution
-from ashnet.core.network_info import get_network_interfaces
+from ashnet.core.network_info import (
+    get_network_interfaces,
+    inspect_interface_mtu,
+    calculate_interface_mss,
+)
+
 from ashnet.core.tcp_monitor import inspect_tcp_connections
 from ashnet.core.network_stats import inspect_network_statistics
+from ashnet.core.diagnostics import generate_diagnostic_findings
 
 
 def read_message():
-    """Read a length-prefixed JSON message from Edge."""
-
     raw_length = sys.stdin.buffer.read(4)
 
     if len(raw_length) == 0:
@@ -35,8 +37,6 @@ def read_message():
 
 
 def send_message(message):
-    """Send a length-prefixed JSON response to Edge."""
-
     encoded_message = json.dumps(message).encode("utf-8")
 
     sys.stdout.buffer.write(struct.pack("<I", len(encoded_message)))
@@ -45,8 +45,6 @@ def send_message(message):
 
 
 def process_message(message):
-    """Process website information and collect diagnostics."""
-
     if not isinstance(message, dict):
         return {
             "success": False,
@@ -82,55 +80,38 @@ def process_message(message):
         }
 
     try:
-        dns_result = check_dns_resolution(hostname)
+        interfaces = get_network_interfaces()
+        tcp_result = inspect_tcp_connections()
+        network_stats = inspect_network_statistics()
+        mtu_result = inspect_interface_mtu()
+        mss_result = calculate_interface_mss(mtu_result)
 
-    except (ValueError, OSError) as error:
-        dns_result = {
-            "domain": hostname,
-            "success": False,
-            "resolved_addresses": [],
-            "response_time_ms": None,
-            "error": str(error)
-        }
+        findings = generate_diagnostic_findings(
+            interfaces=interfaces,
+            tcp_result=tcp_result,
+            network_stats=network_stats,
+            mtu_result=mtu_result,
+            mss_result=mss_result
+        )
 
-    try:
-        network_result = {
+        return {
             "success": True,
-            "interfaces": get_network_interfaces(),
-            "error": None
+            "website": {
+                "hostname": hostname,
+                "protocol": protocol,
+                "tabId": tab_id
+            },
+            "findings": findings
         }
 
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
-        network_result = {
+    except Exception as error:
+        return {
             "success": False,
-            "interfaces": [],
             "error": str(error)
         }
-
-    tcp_result = inspect_tcp_connections()
-
-    statistics_result = inspect_network_statistics()
-
-    return {
-        "success": True,
-        "message": "Website information processed by AshNet.",
-        "website": {
-            "hostname": hostname,
-            "protocol": protocol,
-            "tabId": tab_id
-        },
-        "diagnostics": {
-            "dns": dns_result,
-            "network": network_result,
-            "tcp": tcp_result,
-            "network_statistics": statistics_result
-        }
-    }
 
 
 def main():
-    """Receive messages from the Edge extension."""
-
     while True:
         try:
             message = read_message()

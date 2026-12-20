@@ -2,12 +2,13 @@
 {
     "manifest_version": 3,
     "name": "AshNet",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Lightweight network monitoring and troubleshooting companion",
     "permissions": [
         "tabs",
         "storage",
-        "nativeMessaging"
+        "nativeMessaging",
+        "notifications"
     ],
     "background": {
         "service_worker": "background.js"

@@ -1,19 +1,64 @@
 
 const NATIVE_HOST_NAME = "com.ashnet.native_host";
 
-let lastDiagnosedHostname = null;
+const notifiedFindings = new Map();
+const NOTIFICATION_COOLDOWN = 5 * 60 * 1000;
 
 async function isMonitoringEnabled() {
     const result = await chrome.storage.local.get("monitoringEnabled");
     return result.monitoringEnabled === true;
 }
 
-async function sendWebsiteToPython(websiteInfo) {
-    try {
-        if (websiteInfo.hostname === lastDiagnosedHostname) {
-            return;
+async function showDiagnosticNotifications(findings, hostname) {
+    if (!Array.isArray(findings)) {
+        return;
+    }
+
+    const importantFindings = findings.filter(finding => {
+        const severity = String(finding.severity || "").toLowerCase();
+        return severity === "critical" || severity === "warning";
+    });
+
+    for (const finding of importantFindings) {
+        const severity = String(finding.severity || "warning").toUpperCase();
+        const message = finding.message || "A network issue was detected.";
+        const recommendation = finding.recommendation ||
+            "Run AshNet diagnostics to investigate.";
+
+        const key = `${severity}:${finding.category}:${message}`;
+        const now = Date.now();
+        const previousNotification = notifiedFindings.get(key);
+
+        if (
+            previousNotification &&
+            now - previousNotification < NOTIFICATION_COOLDOWN
+        ) {
+            continue;
         }
 
+        notifiedFindings.set(key, now);
+
+        const notificationId = `ashnet-${now}-${Math.random()}`;
+
+        await chrome.notifications.create(notificationId, {
+            type: "basic",
+            iconUrl: chrome.runtime.getURL("notification.png"),
+            title: `AshNet: ${severity} network issue`,
+            message: `${message}\nRecommendation: ${recommendation}`,
+            priority: severity === "CRITICAL" ? 2 : 1
+        });
+    }
+
+    // Prevent the deduplication map from growing indefinitely.
+    for (const [key, timestamp] of notifiedFindings.entries()) {
+        if (Date.now() - timestamp > NOTIFICATION_COOLDOWN) {
+            notifiedFindings.delete(key);
+        }
+    }
+}
+
+async function sendWebsiteToPython(websiteInfo) {
+    try {
         const response = await chrome.runtime.sendNativeMessage(
             NATIVE_HOST_NAME,
             {
@@ -24,14 +69,18 @@ async function sendWebsiteToPython(websiteInfo) {
             }
         );
 
-        if (response && response.success) {
-            lastDiagnosedHostname = websiteInfo.hostname;
+        if (!response || !response.success) {
+            console.error("AshNet diagnostic request failed:", response);
+            return;
         }
 
-        console.log("AshNet Python response:", response);
+        await showDiagnosticNotifications(
+            response.findings,
+            websiteInfo.hostname
+        );
 
     } catch (error) {
-        console.error("Could not communicate with AshNet:", error);
+        console.error("AshNet Native Messaging error:", error);
     }
 }
 
@@ -73,7 +122,7 @@ async function detectWebsite(tab, newUrl = null) {
         await sendWebsiteToPython(websiteInfo);
 
     } catch (error) {
-        console.error("Could not detect website:", error);
+        console.error("AshNet website detection failed:", error);
     }
 }
 
@@ -87,17 +136,18 @@ async function detectActiveTab() {
         if (tabs.length > 0) {
             await detectWebsite(tabs[0]);
         }
+
     } catch (error) {
-        console.error("Could not detect active website:", error);
+        console.error("AshNet could not detect the active tab:", error);
     }
 }
 
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
+chrome.tabs.onActivated.addListener(async activeInfo => {
     try {
         const tab = await chrome.tabs.get(activeInfo.tabId);
         await detectWebsite(tab);
     } catch (error) {
-        console.error("Could not access active tab:", error);
+        console.error("AshNet tab detection failed:", error);
     }
 });
 
@@ -117,11 +167,9 @@ chrome.runtime.onInstalled.addListener(async () => {
             monitoringEnabled: false
         });
     }
-
-    await detectActiveTab();
 });
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener(message => {
     if (message.action === "DETECT_ACTIVE_TAB") {
         detectActiveTab();
     }
