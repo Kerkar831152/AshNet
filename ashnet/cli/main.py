@@ -14,6 +14,8 @@ from ashnet.core.connectivity import (
     check_external_connectivity,
     check_dns_resolution,
     assess_network_health,
+    analyze_latency,
+    analyze_packet_loss,
 )
 
 from ashnet.core.network_info import (
@@ -61,7 +63,7 @@ def scan(
         help="Domain to use for DNS resolution testing."
     )
 ):
-    """Run network connectivity diagnostics."""
+    """Run active network connectivity diagnostics."""
 
     if count < 1 or count > 30:
         console.print("[red]Count must be between 1 and 30.[/red]")
@@ -76,6 +78,7 @@ def scan(
     )
 
     # 1. Gateway connectivity
+
     console.print("\n[bold]1. Gateway Connectivity[/bold]")
 
     gateway_results = check_gateway_connectivity(count=count)
@@ -103,6 +106,7 @@ def scan(
         console.print("[yellow]No default gateway was available.[/yellow]")
 
     # 2. External connectivity
+
     console.print("\n[bold]2. Internet Connectivity[/bold]")
 
     external_result = check_external_connectivity(
@@ -129,9 +133,14 @@ def scan(
     console.print(external_table)
 
     # 3. DNS resolution
+
     console.print("\n[bold]3. DNS Resolution[/bold]")
 
-    dns_result = check_dns_resolution(domain)
+    try:
+        dns_result = check_dns_resolution(domain)
+    except ValueError as error:
+        console.print(f"[red]Invalid domain: {error}[/red]")
+        raise typer.Exit(code=1)
 
     dns_table = Table()
     dns_table.add_column("Domain")
@@ -149,6 +158,7 @@ def scan(
     console.print(dns_table)
 
     # 4. Overall network health
+
     health = assess_network_health(
         gateway_results=gateway_results,
         external_result=external_result,
@@ -174,6 +184,87 @@ def scan(
 
     for finding in health["findings"]:
         console.print(f" - {finding}")
+
+    # 5. Latency analysis
+
+    latency_result = analyze_latency(
+        gateway_results,
+        [external_result]
+    )
+
+    console.print("\n[bold]5. Latency Analysis[/bold]")
+
+    latency_table = Table()
+    latency_table.add_column("Destination")
+    latency_table.add_column("Type")
+    latency_table.add_column("Average")
+    latency_table.add_column("Jitter")
+    latency_table.add_column("Spikes")
+
+    for item in latency_result["results"]:
+        latency_table.add_row(
+            str(item["destination"]),
+            str(item["type"]),
+            (
+                f'{item["average_latency_ms"]} ms'
+                if item["average_latency_ms"] is not None
+                else "N/A"
+            ),
+            (
+                f'{item["jitter_ms"]} ms'
+                if item["jitter_ms"] is not None
+                else "N/A"
+            ),
+            str(len(item["spikes"]))
+        )
+
+    console.print(latency_table)
+
+    # 6. Packet loss analysis
+
+    packet_loss_result = analyze_packet_loss(
+        gateway_results,
+        [external_result]
+    )
+
+    console.print("\n[bold]6. Packet Loss Analysis[/bold]")
+
+    console.print(
+        Panel(
+            packet_loss_result["status"].replace("_", " ").upper()
+            + "\n"
+            + "\n".join(packet_loss_result["findings"]),
+            title="Packet Loss Assessment"
+        )
+    )
+
+    # 7. Advanced diagnostic recommendations
+
+    advanced_findings = generate_diagnostic_findings(
+        gateway_results=gateway_results,
+        external_result=external_result,
+        dns_result=dns_result,
+        latency_result=latency_result,
+        packet_loss_result=packet_loss_result
+    )
+
+    console.print("\n[bold]7. Diagnostic Recommendations[/bold]")
+
+    if not advanced_findings:
+        console.print("[green]No additional issues identified.[/green]")
+    else:
+        for finding in advanced_findings:
+            severity = finding.get("severity", "info").upper()
+
+            console.print(
+                f"[yellow]{severity}[/yellow] "
+                f"{finding['message']}"
+            )
+
+            console.print(
+                f"  [cyan]Recommendation:[/cyan] "
+                f"{finding['recommendation']}"
+            )
 
 
 @app.command("trace")
@@ -231,32 +322,45 @@ def trace(
 
 @app.command("diagnose")
 def diagnose():
-    """Analyse existing network information and report potential problems."""
+    """Run passive network configuration and statistics analysis."""
 
     console.print(
         Panel.fit(
             "[bold cyan]ASHNET DIAGNOSTIC ANALYSIS[/bold cyan]\n"
-            "Analysing current network configuration...",
+            "Analysing existing network information...",
             border_style="cyan"
         )
     )
 
+    # Collect passive network information.
+
     interfaces = get_network_interfaces()
+    tcp_result = inspect_tcp_connections()
+    network_stats = inspect_network_statistics()
+    mtu_result = inspect_interface_mtu()
+    mss_result = calculate_interface_mss(mtu_result)
+
+    # Generate diagnostic findings.
 
     findings = generate_diagnostic_findings(
-        interfaces=interfaces
+        interfaces=interfaces,
+        tcp_result=tcp_result,
+        network_stats=network_stats,
+        mtu_result=mtu_result,
+        mss_result=mss_result
     )
 
     if not findings:
         console.print(
             Panel(
                 "[bold green]No potential problems detected.[/bold green]\n"
-                "The inspected network interface configuration "
-                "appears normal.",
+                "The inspected network configuration and available "
+                "statistics appear normal.",
                 title="Diagnostic Result",
                 border_style="green"
             )
         )
+
         return
 
     findings_table = Table(title="Diagnostic Findings")
@@ -265,6 +369,7 @@ def diagnose():
     findings_table.add_column("Category")
     findings_table.add_column("Interface")
     findings_table.add_column("Finding")
+    findings_table.add_column("Recommendation")
 
     severity_styles = {
         "critical": "bold red",
@@ -280,10 +385,19 @@ def diagnose():
             f"[{style}]{severity.upper()}[/{style}]",
             finding.get("category", "General"),
             finding.get("interface") or "N/A",
-            finding.get("message", "No description available.")
+            finding.get("message", "No description available."),
+            finding.get(
+                "recommendation",
+                "No recommendation available."
+            )
         )
 
     console.print(findings_table)
+
+    console.print(
+        "\n[dim]Passive diagnosis does not establish gateway or "
+        "internet reachability. Use 'ashnet scan' for active tests.[/dim]"
+    )
 
 
 def format_transfer_rate(current, previous, elapsed):
@@ -322,9 +436,11 @@ def build_monitor_display(previous_stats=None, elapsed=None):
     )
 
     # 1. Network interfaces
+
     interfaces = get_network_interfaces()
 
     interface_table = Table(title="1. Network Interfaces")
+
     interface_table.add_column("Interface")
     interface_table.add_column("IPv4 Addresses")
     interface_table.add_column("Gateway")
@@ -341,15 +457,19 @@ def build_monitor_display(previous_stats=None, elapsed=None):
         )
 
     if not interfaces:
-        interface_table.add_row("N/A", "N/A", "N/A", "N/A", "N/A")
+        interface_table.add_row(
+            "N/A", "N/A", "N/A", "N/A", "N/A"
+        )
 
     sections.append(interface_table)
 
     # 2. MTU and MSS
+
     mtu_result = inspect_interface_mtu()
     mss_result = calculate_interface_mss(mtu_result)
 
     mtu_table = Table(title="2. MTU and MSS Analysis")
+
     mtu_table.add_column("Interface")
     mtu_table.add_column("Protocol")
     mtu_table.add_column("MTU")
@@ -369,9 +489,11 @@ def build_monitor_display(previous_stats=None, elapsed=None):
     sections.append(mtu_table)
 
     # 3. Existing TCP connections
+
     tcp_result = inspect_tcp_connections()
 
     tcp_table = Table(title="3. Existing TCP Connections")
+
     tcp_table.add_column("TCP State")
     tcp_table.add_column("Connection Count", justify="right")
 
@@ -389,24 +511,33 @@ def build_monitor_display(previous_stats=None, elapsed=None):
     sections.append(tcp_table)
 
     # 4. TCP configuration
+
     config_result = inspect_tcp_configuration()
 
     config_table = Table(title="4. Windows TCP Configuration")
+
     config_table.add_column("Setting")
     config_table.add_column("Value")
 
     if config_result.get("success"):
-        for setting, value in config_result.get("configuration", {}).items():
+        for setting, value in config_result.get(
+            "configuration", {}
+        ).items():
             config_table.add_row(str(setting), str(value))
     else:
-        config_table.add_row("Unavailable", str(config_result.get("error")))
+        config_table.add_row(
+            "Unavailable",
+            str(config_result.get("error"))
+        )
 
     sections.append(config_table)
 
     # 5. Network traffic statistics
+
     stats_result = inspect_network_statistics()
 
     stats_table = Table(title="5. Network Traffic Statistics")
+
     stats_table.add_column("Interface")
     stats_table.add_column("Sent (MB)")
     stats_table.add_column("Received (MB)")
@@ -438,11 +569,15 @@ def build_monitor_display(previous_stats=None, elapsed=None):
             )
 
             upload = format_transfer_rate(
-                sent, previous_sent, elapsed
+                sent,
+                previous_sent,
+                elapsed
             )
 
             download = format_transfer_rate(
-                received, previous_received, elapsed
+                received,
+                previous_received,
+                elapsed
             )
 
             errors = (
@@ -464,6 +599,7 @@ def build_monitor_display(previous_stats=None, elapsed=None):
                 str(errors),
                 str(dropped)
             )
+
     else:
         stats_table.add_row(
             "Unavailable", "-", "-", "-", "-", "-", "-"
@@ -486,11 +622,13 @@ def monitor(
 
     if not watch:
         display, _ = build_monitor_display()
+
         console.print(display)
 
         console.print(
             "\n[bold green]Passive network inspection completed.[/bold green]"
         )
+
         return
 
     previous_stats = None
@@ -519,7 +657,6 @@ def monitor(
                 live.update(display, refresh=True)
 
                 previous_stats = current_stats
-
                 previous_sample_time = time.monotonic()
 
                 time.sleep(2)
