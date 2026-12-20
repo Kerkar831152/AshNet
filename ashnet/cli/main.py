@@ -29,6 +29,8 @@ from ashnet.core.tcp_monitor import (
 
 from ashnet.core.network_stats import inspect_network_statistics
 
+from ashnet.core.diagnostics import generate_diagnostic_findings
+
 
 app = typer.Typer(
     name="ashnet",
@@ -225,6 +227,63 @@ def trace(
         console.print(
             "[yellow]Traceroute did not complete successfully.[/yellow]"
         )
+
+
+@app.command("diagnose")
+def diagnose():
+    """Analyse existing network information and report potential problems."""
+
+    console.print(
+        Panel.fit(
+            "[bold cyan]ASHNET DIAGNOSTIC ANALYSIS[/bold cyan]\n"
+            "Analysing current network configuration...",
+            border_style="cyan"
+        )
+    )
+
+    interfaces = get_network_interfaces()
+
+    findings = generate_diagnostic_findings(
+        interfaces=interfaces
+    )
+
+    if not findings:
+        console.print(
+            Panel(
+                "[bold green]No potential problems detected.[/bold green]\n"
+                "The inspected network interface configuration "
+                "appears normal.",
+                title="Diagnostic Result",
+                border_style="green"
+            )
+        )
+        return
+
+    findings_table = Table(title="Diagnostic Findings")
+
+    findings_table.add_column("Severity")
+    findings_table.add_column("Category")
+    findings_table.add_column("Interface")
+    findings_table.add_column("Finding")
+
+    severity_styles = {
+        "critical": "bold red",
+        "warning": "yellow",
+        "info": "cyan"
+    }
+
+    for finding in findings:
+        severity = finding.get("severity", "info")
+        style = severity_styles.get(severity, "white")
+
+        findings_table.add_row(
+            f"[{style}]{severity.upper()}[/{style}]",
+            finding.get("category", "General"),
+            finding.get("interface") or "N/A",
+            finding.get("message", "No description available.")
+        )
+
+    console.print(findings_table)
 
 
 def format_transfer_rate(current, previous, elapsed):
