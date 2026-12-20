@@ -2,10 +2,51 @@
 <!DOCTYPE html>
 <html>
 <head>
+    <meta charset="UTF-8">
     <title>AshNet</title>
+    <style>
+        body {
+            width: 240px;
+            padding: 16px;
+            font-family: Arial, sans-serif;
+            background: #171717;
+            color: white;
+        }
+
+        h2 {
+            margin-top: 0;
+        }
+
+        .status {
+            margin: 16px 0;
+            color: #bdbdbd;
+        }
+
+        button {
+            width: 100%;
+            padding: 10px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .on {
+            background: #22c55e;
+            color: #071b0d;
+        }
+
+        .off {
+            background: #404040;
+            color: white;
+        }
+    </style>
 </head>
 <body>
     <h2>AshNet</h2>
-    <p>Website detection is being developed.</p>
+    <p class="status" id="status">Checking status...</p>
+    <button id="toggle">Loading...</button>
+
+    <script src="popup.js"></script>
 </body>
 </html>

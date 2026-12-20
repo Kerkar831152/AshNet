@@ -862,12 +862,10 @@ def repair(
             raise typer.Exit()
 
         # Rebuild the original repair command.
-        command_args = [
-            "-m",
-            "ashnet.cli.main",
-            "repair",
-            action
-        ]
+        if getattr(sys, "frozen", False):
+            command_args = ["repair", action]
+        else:
+            command_args = ["-m", "ashnet.cli.main", "repair", action]
 
         if interface:
             command_args.extend(["--interface", interface])

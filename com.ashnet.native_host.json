@@ -2,7 +2,7 @@
 {
     "name": "com.ashnet.native_host",
     "description": "AshNet Native Messaging Host",
-    "path": "C:\\Users\\Vithal Kerkar\\OneDrive\\Desktop\\AshNet\\ashnet_native_host.bat",
+    "path": "C:\\Users\\Vithal Kerkar\\OneDrive\\Desktop\\AshNet\\dist\\native\\AshNetNativeHost\\AshNetNativeHost.exe",
     "type": "stdio",
     "allowed_origins": [
         "chrome-extension://bdahbpolecongioebhdkeiahplomblaj/"

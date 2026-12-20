@@ -1,22 +1,49 @@
-
-# Python cache
+﻿# Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+*.egg
 *.egg-info/
+.eggs/
 
 # Virtual environments
-ashnet_env/
 venv/
-.env
+env/
+.venv/
+ashnet_env/
 
-# Testing
+# Python testing and coverage
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 
-# IDE
-.vscode/
+# Build and packaging
+build/
+dist/
+*.spec
 
-# Local data
-data/*
-!data/.gitkeep
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Local release packages
+release/

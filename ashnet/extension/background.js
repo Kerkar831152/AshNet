@@ -1,15 +1,16 @@
 
 const NATIVE_HOST_NAME = "com.ashnet.native_host";
 
-
 let lastDiagnosedHostname = null;
+
+async function isMonitoringEnabled() {
+    const result = await chrome.storage.local.get("monitoringEnabled");
+    return result.monitoringEnabled === true;
+}
 
 async function sendWebsiteToPython(websiteInfo) {
     try {
         if (websiteInfo.hostname === lastDiagnosedHostname) {
-            console.log(
-                "AshNet: Hostname unchanged. Skipping repeated diagnostics."
-            );
             return;
         }
 
@@ -34,9 +35,11 @@ async function sendWebsiteToPython(websiteInfo) {
     }
 }
 
-
-
 async function detectWebsite(tab, newUrl = null) {
+    if (!(await isMonitoringEnabled())) {
+        return;
+    }
+
     if (!tab || tab.id === undefined) {
         return;
     }
@@ -67,8 +70,6 @@ async function detectWebsite(tab, newUrl = null) {
             activeWebsite: websiteInfo
         });
 
-        console.log("Website information:", websiteInfo);
-
         await sendWebsiteToPython(websiteInfo);
 
     } catch (error) {
@@ -76,21 +77,29 @@ async function detectWebsite(tab, newUrl = null) {
     }
 }
 
+async function detectActiveTab() {
+    try {
+        const tabs = await chrome.tabs.query({
+            active: true,
+            lastFocusedWindow: true
+        });
 
-// Detect when the user switches tabs.
+        if (tabs.length > 0) {
+            await detectWebsite(tabs[0]);
+        }
+    } catch (error) {
+        console.error("Could not detect active website:", error);
+    }
+}
 
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
     try {
         const tab = await chrome.tabs.get(activeInfo.tabId);
         await detectWebsite(tab);
-
     } catch (error) {
         console.error("Could not access active tab:", error);
     }
 });
-
-
-// Detect navigation within the same tab.
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.url) {
@@ -98,40 +107,22 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     }
 });
 
-
-// Detect the active website when the browser starts.
-
-chrome.runtime.onStartup.addListener(async () => {
-    try {
-        const tabs = await chrome.tabs.query({
-            active: true,
-            lastFocusedWindow: true
-        });
-
-        if (tabs.length > 0) {
-            await detectWebsite(tabs[0]);
-        }
-
-    } catch (error) {
-        console.error("Could not detect startup website:", error);
-    }
-});
-
-
-// Detect the active website when AshNet is installed or updated.
+chrome.runtime.onStartup.addListener(detectActiveTab);
 
 chrome.runtime.onInstalled.addListener(async () => {
-    try {
-        const tabs = await chrome.tabs.query({
-            active: true,
-            lastFocusedWindow: true
+    const result = await chrome.storage.local.get("monitoringEnabled");
+
+    if (result.monitoringEnabled === undefined) {
+        await chrome.storage.local.set({
+            monitoringEnabled: false
         });
+    }
 
-        if (tabs.length > 0) {
-            await detectWebsite(tabs[0]);
-        }
+    await detectActiveTab();
+});
 
-    } catch (error) {
-        console.error("Could not detect initial website:", error);
+chrome.runtime.onMessage.addListener((message) => {
+    if (message.action === "DETECT_ACTIVE_TAB") {
+        detectActiveTab();
     }
 });
